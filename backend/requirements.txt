@@ -1,0 +1,14 @@
+fastapi==0.109.2
+uvicorn[standard]==0.27.1
+sqlalchemy==2.0.25
+pydantic==2.5.3
+pydantic-settings==2.2.1
+PyJWT[crypto]==2.8.0
+passlib[bcrypt]==1.7.4
+python-multipart==0.0.6
+cryptography==42.0.5
+redis==5.0.1
+psycopg2-binary==2.9.11
+geohash2==1.1
+python-dotenv==1.0.0
+alembic==1.13.1

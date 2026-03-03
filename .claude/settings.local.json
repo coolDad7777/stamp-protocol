@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pip3 list:*)",
+      "Bash(python3:*)",
+      "Bash(pip install:*)",
+      "Bash(pip:*)",
+      "Bash(uv:*)",
+      "Bash(source:*)",
+      "Bash(apt list:*)",
+      "Bash(ls:*)",
+      "Bash(python3.12:*)",
+      "Bash(sudo systemctl:*)",
+      "Bash(pacman:*)",
+      "Bash(curl:*)",
+      "Bash(npx tsc:*)",
+      "Bash(npx expo:*)",
+      "Bash(ip route get 1)",
+      "Bash(npm install:*)",
+      "Bash(pkill:*)",
+      "Bash(ss:*)",
+      "Bash(/home/cooldad7777/stamp-protocol/.gitignore:*)",
+      "Bash(git:*)"
+    ]
+  }
+}
