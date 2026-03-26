@@ -2,9 +2,10 @@ from __future__ import annotations
 import base64
 import json
 import hashlib
+import re
 import secrets
 from datetime import datetime, timedelta
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from dataclasses import dataclass
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -41,7 +42,23 @@ class KeyManager:
 
 class GeohashCrypto:
     _BASE32 = "0123456789bcdefghjkmnpqrstuvwxyz"
-    
+    _GEOHASH_RE = re.compile(r'^[0-9b-hjkmnp-z]+$')
+
+    # Neighbor lookup tables; index 0 = even-length hash, index 1 = odd-length hash.
+    # Source: https://github.com/davetroy/geohash-js
+    _NEIGHBOR: Dict[str, List[str]] = {
+        'n': ['p0r21436x8zb9dcf5h7kjnmqesgutwvy', 'bc01fg45238967deuvhjyznpkmstqrwx'],
+        's': ['14365h7k9dcfesgujnmqp0r2twvyx8zb', '238967debc01fg45kmstqrwxuvhjyznp'],
+        'e': ['bc01fg45238967deuvhjyznpkmstqrwx', 'p0r21436x8zb9dcf5h7kjnmqesgutwvy'],
+        'w': ['238967debc01fg45kmstqrwxuvhjyznp', '14365h7k9dcfesgujnmqp0r2twvyx8zb'],
+    }
+    _BORDER: Dict[str, List[str]] = {
+        'n': ['prxz', 'bcfguvyz'],
+        's': ['028b', '0145hjnp'],
+        'e': ['bcfguvyz', 'prxz'],
+        'w': ['0145hjnp', '028b'],
+    }
+
     @staticmethod
     def encode(lat: float, lng: float, precision: int = 7) -> str:
         lat_range = [-90.0, 90.0]
@@ -50,7 +67,7 @@ class GeohashCrypto:
         bits = 0
         bit = 0
         even_bit = True
-        
+
         while len(geohash) < precision:
             if even_bit:
                 mid = (lng_range[0] + lng_range[1]) / 2
@@ -66,17 +83,81 @@ class GeohashCrypto:
                     lat_range[0] = mid
                 else:
                     lat_range[1] = mid
-            
+
             even_bit = not even_bit
-            
+
             if bits < 4:
                 bits += 1
             else:
                 geohash.append(GeohashCrypto._BASE32[bit])
                 bits = 0
                 bit = 0
-        
+
         return "".join(geohash)
+
+    @staticmethod
+    def decode(geohash: str) -> Tuple[float, float]:
+        """Decode a geohash string to (lat, lng) center coordinates."""
+        lat_range = [-90.0, 90.0]
+        lng_range = [-180.0, 180.0]
+        even_bit = True
+
+        for char in geohash:
+            idx = GeohashCrypto._BASE32.index(char)
+            for bit_shift in range(4, -1, -1):
+                bit_val = (idx >> bit_shift) & 1
+                if even_bit:
+                    mid = (lng_range[0] + lng_range[1]) / 2
+                    if bit_val:
+                        lng_range[0] = mid
+                    else:
+                        lng_range[1] = mid
+                else:
+                    mid = (lat_range[0] + lat_range[1]) / 2
+                    if bit_val:
+                        lat_range[0] = mid
+                    else:
+                        lat_range[1] = mid
+                even_bit = not even_bit
+
+        lat = (lat_range[0] + lat_range[1]) / 2
+        lng = (lng_range[0] + lng_range[1]) / 2
+        return lat, lng
+
+    @staticmethod
+    def is_valid(geohash: str, precision: int = 7) -> bool:
+        """Return True if geohash has the expected length and only valid characters."""
+        return len(geohash) == precision and bool(GeohashCrypto._GEOHASH_RE.match(geohash))
+
+    @staticmethod
+    def _adjacent(geohash: str, direction: str) -> str:
+        """Return the geohash cell adjacent to *geohash* in *direction* (n/s/e/w)."""
+        last = geohash[-1]
+        parent = geohash[:-1]
+        typ = len(geohash) % 2  # 0 = even-length, 1 = odd-length
+
+        if last in GeohashCrypto._BORDER[direction][typ] and parent:
+            parent = GeohashCrypto._adjacent(parent, direction)
+
+        return parent + GeohashCrypto._BASE32[GeohashCrypto._NEIGHBOR[direction][typ].index(last)]
+
+    @staticmethod
+    def neighbors(geohash: str) -> Dict[str, str]:
+        """Return a dict of the 8 surrounding geohash cells keyed by compass direction."""
+        n = GeohashCrypto._adjacent(geohash, 'n')
+        s = GeohashCrypto._adjacent(geohash, 's')
+        e = GeohashCrypto._adjacent(geohash, 'e')
+        w = GeohashCrypto._adjacent(geohash, 'w')
+        return {
+            'n':  n,
+            'ne': GeohashCrypto._adjacent(n, 'e'),
+            'e':  e,
+            'se': GeohashCrypto._adjacent(s, 'e'),
+            's':  s,
+            'sw': GeohashCrypto._adjacent(s, 'w'),
+            'w':  w,
+            'nw': GeohashCrypto._adjacent(n, 'w'),
+        }
 
 
 class StampTokenGenerator:

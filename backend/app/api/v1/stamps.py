@@ -6,12 +6,13 @@ from typing import Optional, List
 from datetime import datetime
 import uuid
 import hashlib
+import secrets
 
 from app.db.session import get_db
 from app.models.user import User
 from app.models.meeting import MeetingInstance
 from app.models.stamp import Stamp
-from app.core.crypto import CryptoManager, StampTokenGenerator, QRCodeGenerator
+from app.core.crypto import CryptoManager, GeohashCrypto, StampTokenGenerator, QRCodeGenerator
 from app.core.security import get_current_user
 from app.core.config import settings
 
@@ -29,6 +30,12 @@ class CheckInRequest(BaseModel):
     nonce: str = Field(..., min_length=32)
     signature: str
 
+    @validator('geohash')
+    def geohash_format(cls, v: str) -> str:
+        if not GeohashCrypto.is_valid(v):
+            raise ValueError('geohash contains invalid characters or wrong length')
+        return v
+
 
 class CheckInResponse(BaseModel):
     stamp_id: str
@@ -45,6 +52,12 @@ class CheckOutRequest(BaseModel):
     commitment: str
     challenge_response: str
     signature: str
+
+    @validator('geohash')
+    def geohash_format(cls, v: str) -> str:
+        if not GeohashCrypto.is_valid(v):
+            raise ValueError('geohash contains invalid characters or wrong length')
+        return v
 
 
 class CheckOutResponse(BaseModel):
@@ -123,7 +136,6 @@ async def check_out(
     db: Session = Depends(get_db),
     credentials = Depends(security)
 ):
-    import secrets
     user = get_current_user(db, credentials.credentials)
     
     stamp = db.query(Stamp).filter(
