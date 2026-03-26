@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
+from pydantic import BaseModel, validator
 from typing import List
 
 from app.db.session import get_db
 from app.models.meeting import MeetingInstance, MeetingLocation
+from app.core.crypto import GeohashCrypto
 
 
 router = APIRouter()
@@ -26,13 +27,22 @@ async def get_nearby_meetings(
     radius_km: int = Query(5, ge=1, le=20),
     db: Session = Depends(get_db)
 ):
+    if not GeohashCrypto.is_valid(geohash):
+        raise HTTPException(status_code=422, detail="Invalid geohash format")
+
+    # Build candidate set: user's cell + all 8 immediate neighbors
+    candidate_hashes = {geohash} | set(GeohashCrypto.neighbors(geohash).values())
+
     instances = db.query(MeetingInstance).filter(
         MeetingInstance.is_cancelled == False
-    ).limit(10).all()
-    
+    ).limit(100).all()
+
     results = []
     for instance in instances:
         location = instance.schedule.location
+        acceptable = set(location.acceptable_geohashes + [location.primary_geohash])
+        if not candidate_hashes.intersection(acceptable):
+            continue
         results.append(MeetingResponse(
             instance_id=str(instance.id),
             meeting_name=instance.schedule.meeting_name,
@@ -42,5 +52,5 @@ async def get_nearby_meetings(
             end_time=instance.end_time.isoformat(),
             duration_minutes=instance.schedule.duration_minutes
         ))
-    
+
     return results
