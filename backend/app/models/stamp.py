@@ -36,6 +36,7 @@ class Stamp(Base):
     
     user = relationship("User", back_populates="stamps")
     instance = relationship("MeetingInstance", back_populates="stamps")
+    billing_record = relationship("BillingRecord", back_populates="stamp", uselist=False)
     
     __table_args__ = (
         CheckConstraint("check_in_geohash ~ '^[0-9b-hjkmnp-z]+$'", name="valid_checkin_geohash"),

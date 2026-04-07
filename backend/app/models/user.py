@@ -20,6 +20,7 @@ class User(Base):
     last_seen = Column(DateTime(timezone=True))
     
     stamps = relationship("Stamp", back_populates="user", cascade="all, delete-orphan")
+    enrollments = relationship("ClientEnrollment", back_populates="user", cascade="all, delete-orphan")
     
     __table_args__ = (
         CheckConstraint("anonymous_id ~ '^[A-Za-z0-9-_]{32,64}$'", name="valid_anonymous_id"),

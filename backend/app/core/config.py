@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     DEFAULT_DATA_RETENTION_DAYS: int = 90
     
     ALLOWED_ORIGINS: list[str] = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8081").split(",")
+
+    # Blockchain anchoring (all optional — system works in "local" mode without these)
+    ETHEREUM_RPC_URL: str = os.getenv("ETHEREUM_RPC_URL", "")
+    ANCHOR_CONTRACT_ADDRESS: str = os.getenv("ANCHOR_CONTRACT_ADDRESS", "")
+    ANCHOR_PRIVATE_KEY: str = os.getenv("ANCHOR_PRIVATE_KEY", "")
+    ANCHOR_NETWORK: str = os.getenv("ANCHOR_NETWORK", "local")
     
     class Config:
         env_file = ".env"
