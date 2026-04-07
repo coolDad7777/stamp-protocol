@@ -23,10 +23,27 @@ os.environ.setdefault("JWT_PUBLIC_KEY",    "00" * 32)
 
 from app.db.base import Base  # noqa: E402
 
-# ── Make JSONB behave as JSON under SQLite ─────────────────────────────────────
-# SQLite has no native JSONB type; patch the class so SQLite's DDL compiler
-# calls visit_JSON instead of the missing visit_JSONB.
-JSONB.__visit_name__ = "JSON"
+# ── Make PostgreSQL-specific types work under SQLite ───────────────────────────
+# SQLAlchemy 2.x dispatches via visit_<type> methods on the compiler.
+# Patch the SQLite type compiler to handle PG-only types.
+from sqlalchemy.dialects.sqlite.base import SQLiteTypeCompiler  # noqa: E402
+
+
+def _visit_JSONB(self, type_, **kw):
+    return self.visit_JSON(type_, **kw)
+
+
+def _visit_UUID_pg(self, type_, **kw):
+    return "VARCHAR(36)"
+
+
+def _visit_BYTEA(self, type_, **kw):
+    return "BLOB"
+
+
+SQLiteTypeCompiler.visit_JSONB = _visit_JSONB  # type: ignore[attr-defined]
+SQLiteTypeCompiler.visit_UUID = _visit_UUID_pg  # type: ignore[attr-defined]
+SQLiteTypeCompiler.visit_BYTEA = _visit_BYTEA  # type: ignore[attr-defined]
 
 # ── Shared in-memory SQLite engine ────────────────────────────────────────────
 _TEST_ENGINE = create_engine(
@@ -46,11 +63,27 @@ def _set_pragmas(dbapi_connection, _):
 _TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_TEST_ENGINE)
 
 
+def _strip_postgres_check_constraints():
+    """
+    Remove CHECK constraints that use PostgreSQL-only syntax (regex ~, IN list with
+    single-quoted strings) that SQLite cannot parse.  Safe to call multiple times.
+    """
+    from sqlalchemy import CheckConstraint
+    for table in Base.metadata.tables.values():
+        pg_only = [
+            c for c in list(table.constraints)
+            if isinstance(c, CheckConstraint) and "~" in str(c.sqltext)
+        ]
+        for c in pg_only:
+            table.constraints.discard(c)
+
+
 @pytest.fixture(scope="session")
 def create_tables():
     """Create all tables once for the full test session (opt-in, not autouse)."""
     # Import models so their metadata is registered on Base
-    from app.models import meeting, stamp, user  # noqa: F401
+    from app.models import meeting, stamp, user, billing  # noqa: F401
+    _strip_postgres_check_constraints()
     Base.metadata.create_all(bind=_TEST_ENGINE)
     yield
     Base.metadata.drop_all(bind=_TEST_ENGINE)
