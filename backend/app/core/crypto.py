@@ -161,13 +161,17 @@ class GeohashCrypto:
 
 
 class StampTokenGenerator:
+    """Ed25519 stamp JWTs; keys are raw 32-byte seeds (see settings). PyJWT expects cryptography key objects."""
+
     def __init__(self, private_key: Optional[bytes] = None, public_key: Optional[bytes] = None):
         from app.core.config import settings
-        self.private_key = private_key or settings.STAMP_PRIVATE_KEY
-        self.public_key = public_key or settings.STAMP_PUBLIC_KEY
-        
-    def generate_token(self, stamp_id: str, user_commitment: str, geohash_proof: str, 
-                      duration_verified: int, expiry_hours: int = 168) -> str:
+        priv_bytes = private_key if private_key is not None else settings.STAMP_PRIVATE_KEY
+        pub_bytes = public_key if public_key is not None else settings.STAMP_PUBLIC_KEY
+        self.private_key = ed25519.Ed25519PrivateKey.from_private_bytes(priv_bytes)
+        self.public_key = ed25519.Ed25519PublicKey.from_public_bytes(pub_bytes)
+
+    def generate_token(self, stamp_id: str, user_commitment: str, geohash_proof: str,
+                       duration_verified: int, expiry_hours: int = 168) -> str:
         now = int(datetime.utcnow().timestamp())
         payload = {
             "stamp_id": stamp_id,
@@ -180,7 +184,7 @@ class StampTokenGenerator:
             "aud": "validator"
         }
         return jwt.encode(payload, self.private_key, algorithm="EdDSA")
-    
+
     def verify_token(self, token: str) -> Optional[dict]:
         try:
             decoded = jwt.decode(token, self.public_key, algorithms=["EdDSA"])
@@ -243,3 +247,7 @@ class CryptoManager:
     tokens: StampTokenGenerator = StampTokenGenerator()
     qr: QRCodeGenerator = QRCodeGenerator()
     encryption: AESEncryption = AESEncryption()
+
+
+# Shared instance for routes that verify QR / stamp tokens (validator, stamps).
+crypto = CryptoManager()

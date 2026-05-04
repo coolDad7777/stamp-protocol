@@ -3,7 +3,8 @@ from fastapi.security import HTTPBearer
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field, validator
 from typing import Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
+import re
 import uuid
 import hashlib
 import secrets
@@ -22,11 +23,25 @@ security = HTTPBearer()
 crypto = CryptoManager()
 
 
+def _ensure_utc(dt: datetime) -> datetime:
+    """Normalize client or DB datetimes so duration math never mixes naive and aware."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 class CheckInRequest(BaseModel):
     instance_id: str
     geohash: str = Field(..., min_length=7, max_length=7)
     timestamp: datetime
     device_location_hash: str
+    """Client-side binding of device + location context (e.g. HMAC or app attestation digest)."""
+    commitment_hash: str = Field(
+        ...,
+        min_length=64,
+        max_length=64,
+        description="SHA-256 (hex) of a client-held secret; same secret must be sent as `commitment` at check-out.",
+    )
     nonce: str = Field(..., min_length=32)
     signature: str
 
@@ -35,6 +50,13 @@ class CheckInRequest(BaseModel):
         if not GeohashCrypto.is_valid(v):
             raise ValueError('geohash contains invalid characters or wrong length')
         return v
+
+    @validator('commitment_hash')
+    def commitment_hash_hex(cls, v: str) -> str:
+        lowered = v.lower()
+        if not re.fullmatch(r'[0-9a-f]{64}', lowered):
+            raise ValueError('commitment_hash must be 64 lowercase hex characters (SHA-256)')
+        return lowered
 
 
 class CheckInResponse(BaseModel):
@@ -101,8 +123,8 @@ async def check_in(
     
     stamp_id = str(uuid.uuid4())
     server_challenge = secrets.token_urlsafe(32)
-    commitment_hash = hashlib.sha256(request.commitment.encode()).hexdigest()
-    
+    # Pending stamp: checkout overwrites check-out fields and duration; placeholders satisfy NOT NULL.
+    pending_out_ts = request.timestamp
     stamp = Stamp(
         id=uuid.UUID(stamp_id),
         user_id=user.id,
@@ -110,10 +132,16 @@ async def check_in(
         check_in_geohash=request.geohash,
         check_in_timestamp=request.timestamp,
         check_in_signature=request.signature,
-        user_commitment=commitment_hash,
+        check_out_geohash=request.geohash,
+        check_out_timestamp=pending_out_ts,
+        actual_duration_minutes=0,
+        required_duration_minutes=instance.schedule.duration_minutes,
+        is_duration_valid=False,
+        check_out_signature="pending",
+        user_commitment=request.commitment_hash,
         server_challenge_nonce=server_challenge,
+        challenge_response="pending",
         validation_status="pending",
-        required_duration_minutes=instance.schedule.duration_minutes
     )
     
     db.add(stamp)
@@ -158,18 +186,20 @@ async def check_out(
     if commitment_hash != stamp.user_commitment:
         raise HTTPException(status_code=403, detail="Invalid commitment")
     
-    actual_duration = (request.timestamp - stamp.check_in_timestamp).total_seconds() / 60
+    out_ts = _ensure_utc(request.timestamp)
+    in_ts = _ensure_utc(stamp.check_in_timestamp)
+    actual_duration = (out_ts - in_ts).total_seconds() / 60
     required_duration = instance.schedule.duration_minutes * 0.8
     is_duration_valid = actual_duration >= required_duration
     
     stamp.check_out_geohash = request.geohash
-    stamp.check_out_timestamp = request.timestamp
+    stamp.check_out_timestamp = out_ts
     stamp.check_out_signature = request.signature
     stamp.challenge_response = request.challenge_response
     stamp.actual_duration_minutes = int(actual_duration)
     stamp.is_duration_valid = is_duration_valid
     stamp.validation_status = "verified" if is_duration_valid else "rejected"
-    stamp.validation_timestamp = datetime.utcnow()
+    stamp.validation_timestamp = datetime.now(timezone.utc)
     
     db.commit()
     
@@ -207,6 +237,12 @@ async def verify_stamp(
     
     if not stamp:
         return StampVerificationResponse(valid=False, error="Stamp not found")
+
+    # Bind signed JWT to persisted geo + commitment (prevents QR replay with another stamp or location).
+    if token_payload.get("geohash_proof") != stamp.check_out_geohash:
+        return StampVerificationResponse(valid=False, error="Geohash proof mismatch")
+    if token_payload.get("user_commitment") != stamp.user_commitment:
+        return StampVerificationResponse(valid=False, error="Commitment mismatch")
     
     return StampVerificationResponse(
         valid=True,

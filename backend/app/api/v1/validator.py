@@ -40,6 +40,11 @@ async def quick_scan(
     
     if not stamp:
         return QuickScanResponse(valid=False, error="Stamp not found")
+
+    if token_payload.get("geohash_proof") != stamp.check_out_geohash:
+        return QuickScanResponse(valid=False, error="Geohash proof mismatch")
+    if token_payload.get("user_commitment") != stamp.user_commitment:
+        return QuickScanResponse(valid=False, error="Commitment mismatch")
     
     user = db.query(User).filter(
         User.id == stamp.user_id,

@@ -15,11 +15,46 @@ from sqlalchemy.pool import StaticPool
 
 # ── Ensure dummy env vars exist before any app module is imported ─────────────
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
-os.environ.setdefault("STAMP_PRIVATE_KEY", "00" * 32)   # 64 hex chars = 32 bytes
-os.environ.setdefault("STAMP_PUBLIC_KEY",  "00" * 32)
 os.environ.setdefault("SECRET_KEY",        "test-secret-key")
 os.environ.setdefault("JWT_PRIVATE_KEY",   "00" * 32)
 os.environ.setdefault("JWT_PUBLIC_KEY",    "00" * 32)
+
+
+def _ensure_valid_ed25519_stamp_keys() -> None:
+    """Ensure STAMP_* keys are a valid 32-byte Ed25519 pair (PyJWT + cryptography)."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    sk_hex = os.environ.get("STAMP_PRIVATE_KEY", "")
+    raw = b""
+    try:
+        raw = bytes.fromhex(sk_hex) if sk_hex else b""
+    except ValueError:
+        raw = b""
+    try:
+        if len(raw) == 32:
+            ed25519.Ed25519PrivateKey.from_private_bytes(raw)
+            pub_hex = os.environ.get("STAMP_PUBLIC_KEY", "")
+            pub_raw = bytes.fromhex(pub_hex) if pub_hex else b""
+            if len(pub_raw) == 32:
+                return
+    except Exception:
+        pass
+    sk = ed25519.Ed25519PrivateKey.generate()
+    priv = sk.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    pub = sk.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    os.environ["STAMP_PRIVATE_KEY"] = priv.hex()
+    os.environ["STAMP_PUBLIC_KEY"] = pub.hex()
+
+
+_ensure_valid_ed25519_stamp_keys()
 
 from app.db.base import Base  # noqa: E402
 
